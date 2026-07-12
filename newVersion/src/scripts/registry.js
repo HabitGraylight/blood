@@ -19,7 +19,10 @@ export const DEFAULT_SCRIPT_ID = "trouble-brewing";
  *    roles hook、finalizeSetup、setupSteps、actions、resumeHandlers、
  *    buildNightInfoOptions、可选 checkWin 覆盖
  * 3. reference 文件(玩家/AI 说明,如 trouble-brewing-reference.js):
- *    rulesBrief、roleNotes、timingLabels、endgameHints
+ *    rulesBrief、roleNotes、timingLabels、endgameHints、
+ *    metaBrief(剧本元游戏常识,注入 AI 共享块 <script_meta>)、
+ *    buildTempoBrief(view, {alive, execLine})(可选,整体覆盖残局节奏文案;
+ *    默认文案假设"单恶魔、剩2人邪恶胜",覆盖 checkWin 的剧本应配套提供)
  *
  * 组装并 registerScript() 即可;可选为角色提供 prompts/roles/{scriptId}/{roleId}.md
  * 提示词(缺失时回退到通用 default.md)。

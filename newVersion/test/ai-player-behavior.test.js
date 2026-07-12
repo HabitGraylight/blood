@@ -210,4 +210,39 @@ describe("AI prompt script isolation", () => {
     expect(prompt).not.toContain("小恶魔");
     expect(prompt).not.toContain("男爵");
   });
+
+  it("reference.buildTempoBrief 可整体覆盖残局节奏文案(特殊胜利条件剧本)", () => {
+    SCRIPT_REGISTRY["mock-tempo"] = {
+      id: "mock-tempo",
+      name: "Mock Tempo",
+      rulesBrief: "MOCK RULES",
+      setupTable: {},
+      roles: {
+        alpha: { id: "alpha", name: "Alpha", team: TEAM.TOWNSFOLK, ability: "Alpha ability" }
+      },
+      reference: {
+        buildTempoBrief: (view, { alive, execLine }) => `CUSTOM TEMPO alive=${alive} line=${execLine}`
+      }
+    };
+    const view = {
+      scriptId: "mock-tempo",
+      seat: 0,
+      name: "A",
+      day: 1,
+      phase: "day",
+      seats: [
+        { seat: 0, name: "A", alive: true },
+        { seat: 1, name: "B", alive: true },
+        { seat: 2, name: "C", alive: true }
+      ],
+      log: [],
+      nominations: [],
+      you: { role: "alpha", roleName: "Alpha", alive: true, privateLog: [] }
+    };
+
+    const situation = buildSituation(view, []);
+    expect(situation).toContain("CUSTOM TEMPO alive=3 line=2");
+    // 默认文案的经典规则假设不应出现
+    expect(situation).not.toContain("邪恶立即获胜");
+  });
 });

@@ -262,7 +262,7 @@ export class AIPlayer {
         `我是${bluffName},昨晚没什么特别的信息。`,
         `我觉得${targets.length ? view.seats[targets[0]].name : "有人"}的发言有点问题,大家注意一下。`,
         "先听听信息型角色怎么说吧,现在下结论太早了。",
-        "我的信息暂时不方便公开,免得被投毒者针对。"
+        "我的信息暂时不方便公开,免得夜里被针对。"
       ];
       return this.rng.pick(lines);
     }

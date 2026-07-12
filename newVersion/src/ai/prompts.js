@@ -18,9 +18,6 @@ const roleDocs = import.meta.glob("../../prompts/roles/**/*.md", {
 const playerDocs = import.meta.glob("../../prompts/ai-player/*.md", {
   eager: true, query: "?raw", import: "default"
 });
-const storytellerDocs = import.meta.glob("../../prompts/storyteller/*.md", {
-  eager: true, query: "?raw", import: "default"
-});
 
 function roleDoc(scriptId, roleId) {
   return (
@@ -36,7 +33,8 @@ const PLAYER_SYSTEM = (playerDocs["../../prompts/ai-player/system.md"] || "").tr
 const PUBLIC_CHAT_TEMPLATE = (playerDocs["../../prompts/ai-player/public-chat.md"] || "").trim();
 const EVIL_TEAM_DOC = (playerDocs["../../prompts/ai-player/evil-team.md"] || "").trim();
 
-function rulesBriefForScript(scriptId) {
+/** 剧本规则简介(缺省回退通用文案)。玩家与说书人提示词(storytellerPrompts.js)共用。 */
+export function rulesBriefForScript(scriptId) {
   const script = getScript(scriptId);
   return script.rulesBrief || [
     `Rules brief for ${script.name}:`,
@@ -51,7 +49,7 @@ const REASONING_BRIEF = `每个任务的 JSON 都必须以 "analysis" 字段开�
 在 analysis 里按需执行以下推理步骤(不必每步都写,挑当前决策最相关的2-4步):
 1. 事实抽取:相关玩家的身份声称、报出的信息、提名/投票行为、否认或改口,只用上下文里出现过的内容。
 2. 声称审计:对照 <script_roles> ——声称的角色名不在表里、或把能力说错,是重大邪恶信号;再对照 <player_count_config> 数各类声称数量,某类身份声称超编往往说明有修改配置的角色在场或有人撒谎。
-3. 信息折扣:任何信息先问一句"这条信息可能是假的吗?"——中毒、醉酒、误读、误报等剧本机制都会造出理直气壮的假信息(本剧本的具体假信息来源见剧本常识块)。两条信息矛盾时不必然有人撒谎,可能有一方被污染;一人独立错一次是污染,处处编造才是邪恶。
+3. 信息折扣:任何信息先问一句"这条信息可能是假的吗?"——中毒、醉酒、误读、误报等剧本机制都会造出理直气壮的假信息(本剧本的具体假信息来源见 <script_meta>)。两条信息矛盾时不必然有人撒谎,可能有一方被污染;一人独立错一次是污染,处处编造才是邪恶。
 4. 投票模式:看 <vote_history> ——谁总是跟着谁举手、关键处决时谁在压票/推票、谁一直在保护某个人、死人的遗书票花在了哪里。邪恶玩家的嘴可以伪装,票很难伪装。
 5. 约束合并:二选一/至少一人/没有命中/确认某角色是不同强度的逻辑约束,合并后再下结论;一端被可信信息排除,压力转移到另一端。
 6. 假设分支:至少考虑"信息为真""信息被污染""说话者撒谎"三个分支;评估当前最可能的1-2个"恶魔是谁"假设世界,选择在最可能世界里收益最大的行动。
@@ -60,53 +58,12 @@ const REASONING_BRIEF = `每个任务的 JSON 都必须以 "analysis" 字段开�
 
 对外展示的字段(speech/reply/whisper)只写角色要说的话,不要把 analysis 的内容原样贴进去。`;
 
-/**
- * @deprecated RAG按需注入(只注入自己角色+公开声称+伪装池的能力)。
- * TB 剧本仅 22 角色(~2000 token),全量放入 Block1 共享缓存后读价约1折,
- * 且能支持"未被提及角色"的推理(数外来者推男爵、平安夜反推僧侣/士兵、猩红夫人接任),
- * 已改为 scriptRolesBrief 全量进缓存。本函数保留给未来大角色量剧本重启用。
- */
-function scriptRolesBriefRAG(view, chatHistory) {
-  const script = getScript(view.scriptId);
-  const roleSet = new Set();
+/** 身份声称的动词前缀:与角色名组合成声称提取正则,buildClaimAudit 等统一使用 */
+const CLAIM_VERB_PREFIX = "(?:我是|我就是|我跳|我报|自[认称]|身份是|真)";
 
-  // 1. 自己的角色
-  roleSet.add(view.you.role);
-
-  // 2. 公开声称过的角色(复用 buildClaimAudit 的提取逻辑)
-  if (chatHistory && chatHistory.length) {
-    const names = Object.values(script.roles).map((r) => r.name);
-    const claimRe = new RegExp(`(?:我是|我就是|我跳|我报|自[认称]|身份是|真)(${names.join("|")})`);
-    const publicChats = chatHistory.filter((c) => c.to == null);
-    const nameToId = new Map(Object.entries(script.roles).map(([id, r]) => [r.name, id]));
-    for (const c of publicChats) {
-      for (const m of (String(c.text || "")).matchAll(new RegExp(claimRe, "g"))) {
-        const rid = nameToId.get(m[1]);
-        if (rid) roleSet.add(rid);
-      }
-    }
-  }
-
-  // 3. 邪恶伪装池
-  if (view.you.evilInfo && Array.isArray(view.you.evilInfo.bluffs)) {
-    for (const b of view.you.evilInfo.bluffs) roleSet.add(b);
-  }
-
-  if (roleSet.size === 0) return "";
-
-  const byTeam = new Map();
-  for (const rid of roleSet) {
-    const r = script.roles[rid];
-    if (!r) continue;
-    if (!byTeam.has(r.team)) byTeam.set(r.team, []);
-    byTeam.get(r.team).push(`${r.name}: ${r.ability}${r.clarify ? `【要点:${r.clarify}】` : ""}`);
-  }
-
-  const lines = ["以下是你已知在局角色或公开被声称角色的真实能力。核对他人声称时以这里为准:"];
-  for (const [team, roles] of byTeam) {
-    lines.push(`  ◆ ${TEAM_LABELS[team]}:`, ...roles.map((r) => `    - ${r}`));
-  }
-  return lines.join("\n");
+function claimRegexFor(script) {
+  const names = Object.values(script.roles).map((r) => r.name);
+  return new RegExp(`${CLAIM_VERB_PREFIX}(${names.join("|")})`, "g");
 }
 
 /** 剧本角色全量速查表:进 Block1 共享缓存(<script_roles>)。角色表是公开信息(真实游戏人手一张官方角色卡),不构成泄露。 */
@@ -134,8 +91,7 @@ function scriptRolesBrief(view) {
  */
 export function buildClaimAudit(view, chatHistory) {
   const script = getScript(view.scriptId);
-  const names = Object.values(script.roles).map((r) => r.name);
-  const claimRe = new RegExp(`(?:我是|我就是|我跳|我报|自[认称]|真)(${names.join("|")})`);
+  const claimRe = claimRegexFor(script);
   const publicChats = (chatHistory || []).filter((c) => c.to == null);
   const claims = new Map(); // seat -> Set(roleName)
   const foreign = new Map(); // seat -> Set(word)
@@ -143,7 +99,7 @@ export function buildClaimAudit(view, chatHistory) {
   for (const c of publicChats) {
     if (c.fromSeat == null) continue;
     const text = String(c.text || "");
-    for (const m of text.matchAll(new RegExp(claimRe, "g"))) {
+    for (const m of text.matchAll(claimRe)) {
       if (!claims.has(c.fromSeat)) claims.set(c.fromSeat, new Set());
       claims.get(c.fromSeat).add(m[1]);
     }
@@ -159,15 +115,13 @@ export function buildClaimAudit(view, chatHistory) {
   const byName = new Map(Object.values(script.roles).map((r) => [r.name, r]));
   const lines = ["身份声称对照(由发言自动提取;能力以剧本角色表为准):"];
   for (const [seat, set] of claims) {
-    const s = view.seats[seat];
     for (const rn of set) {
       const r = byName.get(rn);
-      lines.push(`  - ${seatNo(seat)}号 ${s ? s.name : "?"} 声称「${rn}」→ 真实能力: ${r.ability}${r.clarify ? ` (${r.clarify})` : ""}`);
+      lines.push(`  - ${seatLabel(view, seat)} 声称「${rn}」→ 真实能力: ${r.ability}${r.clarify ? ` (${r.clarify})` : ""}`);
     }
   }
   for (const [seat, set] of foreign) {
-    const s = view.seats[seat];
-    lines.push(`  - ${seatNo(seat)}号 ${s ? s.name : "?"} 的发言里出现了本剧本不存在的角色名: ${[...set].join("、")}`);
+    lines.push(`  - ${seatLabel(view, seat)} 的发言里出现了本剧本不存在的角色名: ${[...set].join("、")}`);
   }
   return lines.join("\n");
 }
@@ -204,7 +158,7 @@ export function assertNoLeak(sharedText, whitelistedRoleNames = []) {
     { re: /<private_log>/, label: "<private_log> 私密日志标签" },
     { re: /<memo>/, label: "<memo> 推理档案标签" },
     { re: /<persona>/, label: "<persona> 性格标签" },
-    // <known_role_abilities> 和 <role_strategy> 在 REASONING_BRIEF 中作为合法引用出现,不视为泄露
+    // <role_strategy> 等标签名在 REASONING_BRIEF/行为准则中作为合法引用出现,不视为泄露
     // 纯文本私密标记(兜底)
     { re: /^你是\s*\d+号/m, label: "「你是N号」行首指代" },
     { re: /^你的(身份|能力|角色)[是为]/m, label: "「你的身份/能力/角色」行首" },
@@ -244,6 +198,17 @@ export function assertNoLeak(sharedText, whitelistedRoleNames = []) {
 /** 对玩家展示的座位号统一为 1 号起(与游戏界面一致);引擎内部仍是 0 起 */
 function seatNo(seat) {
   return seat + 1;
+}
+
+/** "N号名字" 座位标签(座位号1起),提名/投票/审计等渲染统一使用 */
+function seatLabel(view, seat) {
+  const s = view.seats[seat];
+  return `${seatNo(seat)}号${s ? s.name : "?"}`;
+}
+
+/** 投票结果的统一措辞(避免同一概念多个叫法造成模型噪音) */
+function voteResultLabel(result) {
+  return result === "block" ? "待处决" : result === "tie" ? "平票" : "未达处决线";
 }
 
 /**
@@ -292,13 +257,19 @@ function stageAdvice(view) {
 
 /**
  * 关键数字与残局警告:全部在代码里算好,不依赖模型心算。
- * 只剩两名存活玩家时邪恶获胜,因此 3 人局的白天就是善良最后的机会。
- * 剧本专属的残局建议(涉及具体角色的措辞)由 script.reference.endgameHints 提供。
+ * 默认文案假设经典规则:单恶魔、场上只剩 2 名存活玩家时邪恶获胜(TB 即如此)。
+ * 剧本两级定制:
+ * - reference.endgameHints: 在默认文案上追加剧本专属建议(轻量,如 TB 的杀手/送葬者提示)
+ * - reference.buildTempoBrief(view, {alive, execLine}): 整体覆盖(多恶魔/特殊胜利条件剧本用,
+ *   与 behaviors 里覆盖 checkWin 的剧本配套提供)
  */
 function tempoBrief(view) {
   const alive = view.seats.filter((s) => s.alive).length;
   const execLine = Math.ceil(alive / 2);
   const script = getScript(view.scriptId);
+  if (typeof script.reference?.buildTempoBrief === "function") {
+    return script.reference.buildTempoBrief(view, { alive, execLine });
+  }
   const hints = script.reference?.endgameHints || {};
   const lines = [`存活 ${alive} 人;处决需要至少 ${execLine} 票且为当日最高票。场上只剩 2 名存活玩家时邪恶立即获胜。`];
   if (alive === 3) {
@@ -337,18 +308,14 @@ export function buildVoteHistory(view) {
       lines.push("  - 当天无人提名");
     } else {
       for (const n of dayRec.nominations) {
-        const nominator = view.seats[n.nominator];
-        const nominee = view.seats[n.nominee];
-        const voterNames = (n.voters || []).map((s) => `${seatNo(s)}号${view.seats[s] ? view.seats[s].name : "?"}`);
-        const resultText = n.result === "block" ? "待处决" : n.result === "tie" ? "平票" : "未达处决线";
+        const voterNames = (n.voters || []).map((s) => seatLabel(view, s));
         lines.push(
-          `  - ${seatNo(n.nominator)}号${nominator ? nominator.name : "?"} 提名 ${seatNo(n.nominee)}号${nominee ? nominee.name : "?"}: ${n.votes}票赞成${voterNames.length ? `(${voterNames.join("、")})` : ""} → ${resultText}`
+          `  - ${seatLabel(view, n.nominator)} 提名 ${seatLabel(view, n.nominee)}: ${n.votes}票赞成${voterNames.length ? `(${voterNames.join("、")})` : ""} → ${voteResultLabel(n.result)}`
         );
       }
     }
     if (dayRec.executed != null) {
-      const p = view.seats[dayRec.executed];
-      lines.push(`  当日处决: ${seatNo(dayRec.executed)}号${p ? p.name : "?"}`);
+      lines.push(`  当日处决: ${seatLabel(view, dayRec.executed)}`);
     } else {
       lines.push("  当日无人被处决");
     }
@@ -436,7 +403,7 @@ export function buildSharedSystemBlocks(view, chatHistory) {
     `<script_roles>\n${scriptRolesBrief(view)}\n</script_roles>`,
     compositionBrief(view) ? `<player_count_config>\n${compositionBrief(view)}\n</player_count_config>` : "",
     // 剧本元游戏常识(纯公开知识,老玩家共识),由剧本 reference.metaBrief 提供,缺省不渲染
-    script.reference?.metaBrief ? `<tb_meta>\n${script.reference.metaBrief}\n</tb_meta>` : "",
+    script.reference?.metaBrief ? `<script_meta>\n${script.reference.metaBrief}\n</script_meta>` : "",
     `<reasoning_method>\n${REASONING_BRIEF}\n</reasoning_method>`,
   ];
 
@@ -555,8 +522,8 @@ export function buildSituation(view, chatHistory) {
 
   if (view.nominations.length) {
     const nomLines = view.nominations.map((n) => {
-      const voterNames = (n.voters || []).map((s) => `${seatNo(s)}号${view.seats[s] ? view.seats[s].name : "?"}`);
-      return `  ${view.seats[n.nominator].name} 提名 ${view.seats[n.nominee].name}: ${n.votes}票${voterNames.length ? `(${voterNames.join("、")})` : ""} (${n.result === "block" ? "待处决" : n.result === "tie" ? "平票" : "未通过"})`;
+      const voterNames = (n.voters || []).map((s) => seatLabel(view, s));
+      return `  ${seatLabel(view, n.nominator)} 提名 ${seatLabel(view, n.nominee)}: ${n.votes}票${voterNames.length ? `(${voterNames.join("、")})` : ""} (${voteResultLabel(n.result)})`;
     });
     parts.push(`<nominations>\n${nomLines.join("\n")}\n</nominations>`);
   }
@@ -717,65 +684,8 @@ export function memoPrompt(view, chatHistory, memo) {
     "这个白天结束了。请更新你的推理档案:对每名玩家写一行(不超过40字),内容按需包含:声称的角色、报出的关键信息、与其他信息的矛盾、你判断的可信度(高/中/低/确认邪恶等)。",
     "要求:1) 合并旧档案,不要丢掉旧事实,除非有人明确改口或被证伪(那就记录改口本身,改口是重大嫌疑信号) 2) 记录必须忠实原话,二选一信息不能写成确认 3) self 记你自己公开声称/承诺过的内容,后续发言不能自相矛盾 4) worlds 给出当前最可能的1-3个假设世界:恶魔是谁、为什么(谁在配合撒谎、哪些信息因此是假的),明天的发言、提名、投票都应在最可能世界里选收益最大的行动 5) plan 记你明天的计划和当前最怀疑的人及理由。",
     `只回复一个 JSON 对象,players 的键是座位号(${seatKeys}),值是那名玩家的一行档案。格式示例:`,
-    '{"players": {"1": "声称图书管理员;首夜查到2/8号有隐士;可信度中", "2": "..."}, "worlds": [{"demon": "5", "story": "5号信息前后矛盾且3号一直保他,3号可能是爪牙", "confidence": "高"}], "self": "你自己的声称与承诺", "plan": "明天的计划与首要怀疑对象"}'
+    '{"players": {"1": "声称某信息角色;首夜报出指向2/8号的二选一信息;可信度中", "2": "..."}, "worlds": [{"demon": "5", "story": "5号信息前后矛盾且3号一直保他,3号可能是爪牙", "confidence": "高"}], "self": "你自己的声称与承诺", "plan": "明天的计划与首要怀疑对象"}'
   ].filter(Boolean).join("\n");
 }
 
-/* ---------------- AI 说书人提示词 ---------------- */
-
-const STORYTELLER_SYSTEM = (storytellerDocs["../../prompts/storyteller/system.md"] || "").trim();
-
-export function buildStorytellerSystemPrompt() {
-  return [STORYTELLER_SYSTEM, "", rulesBriefForScript()].join("\n");
-}
-
-/** 从说书人视角构建完整魔典与局势摘要 */
-export function buildGrimoireSituation(stView) {
-  const lines = [
-    `【局势】第 ${stView.night} 夜 / 第 ${stView.day} 个白天(${stView.phase === "night" ? "夜晚" : "白天"}),存活 ${stView.seats.filter((s) => s.alive).length}/${stView.seats.length} 人。`,
-    "【魔典(完整隐藏信息,严禁泄露)】",
-    ...stView.seats.map((s) => {
-      const marks = [];
-      if (!s.alive) marks.push("死亡");
-      if (s.poisonedBy != null) marks.push("中毒");
-      if (s.protectedBy != null) marks.push("受保护");
-      if (s.believedRole) marks.push(`伪装身份,自认为是${s.believedRole}`);
-      if (s.redHerring) marks.push("红鲱鱼");
-      return `${seatNo(s.seat)}号 ${s.name}: ${s.roleName}(${s.teamLabel},${s.alignmentLabel})${marks.length ? ` [${marks.join(",")}]` : ""}`;
-    })
-  ];
-  if (stView.onBlock && stView.onBlock.seat != null) {
-    lines.push(`【处决台】${stView.seats[stView.onBlock.seat].name} (${stView.onBlock.votes}票)`);
-  }
-  const recent = stView.log.slice(-12);
-  if (recent.length) lines.push("【近期事件】", ...recent.map((l) => `- ${l.text}`));
-  return lines.join("\n");
-}
-
-/** 裁量决策提示:从合法候选中选择 */
-export function storytellerDecisionPrompt(stView, decision) {
-  return [
-    buildGrimoireSituation(stView),
-    "",
-    `【当前裁定】${decision.title}`,
-    decision.detail || "",
-    "候选项(全部合法,请依据平衡哲学选择):",
-    ...decision.options.map((o, i) => `${i}. ${o.label}${i === decision.defaultIndex ? "(默认)" : ""}`),
-    "",
-    '只回复 JSON: {"choice": 候选序号, "reason": "简短平衡理由"}'
-  ].join("\n");
-}
-
-/** 氛围旁白提示 */
-export function storytellerNarrationPrompt(stView, event) {
-  const desc = event.kind === "dawn"
-    ? (event.deaths && event.deaths.length
-        ? `天亮了,昨晚死亡的是:${event.deaths.join("、")}。`
-        : "天亮了,昨晚是平安夜。")
-    : event.text || "";
-  return [
-    `第 ${event.day} 个白天开始。${desc}`,
-    "请以说书人口吻写 1-2 句中文氛围旁白(30-60字),渲染小镇的紧张气氛,可提及死者名字,但绝不能暗示任何隐藏身份、阵营或夜间行动细节。",
-    '只回复 JSON: {"narration": "旁白文本"}'
-  ].join("\n");
-}
+// AI 说书人提示词已拆分至 storytellerPrompts.js(消费 storytellerView,与玩家提示词职责分离)

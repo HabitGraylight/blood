@@ -9,7 +9,7 @@ import {
   buildStorytellerSystemPrompt,
   storytellerDecisionPrompt,
   storytellerNarrationPrompt
-} from "./prompts.js";
+} from "./storytellerPrompts.js";
 
 export class AIStoryteller {
   constructor(rng, opts = {}) {

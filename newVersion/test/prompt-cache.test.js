@@ -283,10 +283,10 @@ describe("全量角色表(script_roles)", () => {
     expect(blocks[0].text).toContain("<evil_strategy>");
   });
 
-  it("Block1 含 <tb_meta> 元游戏常识", () => {
+  it("Block1 含 <script_meta> 元游戏常识(由剧本 reference.metaBrief 提供)", () => {
     const view = makeView();
     const blocks = buildSharedSystemBlocks(view, []);
-    expect(blocks[0].text).toContain("<tb_meta>");
+    expect(blocks[0].text).toContain("<script_meta>");
     expect(blocks[0].text).toContain("信息折扣");
   });
 });

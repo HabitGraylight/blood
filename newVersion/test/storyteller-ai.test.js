@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { GameEngine } from "../src/core/engine.js";
 import { createRng } from "../src/core/rng.js";
 import { AIStoryteller } from "../src/ai/storytellerController.js";
-import { buildStorytellerSystemPrompt, storytellerDecisionPrompt } from "../src/ai/prompts.js";
+import { buildStorytellerSystemPrompt, storytellerDecisionPrompt } from "../src/ai/storytellerPrompts.js";
 import { storytellerView } from "../src/core/view.js";
 
 function makePlayers(n) {
